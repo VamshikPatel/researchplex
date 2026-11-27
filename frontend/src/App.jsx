@@ -6,10 +6,10 @@ import { Spinner } from './components/ui/spinner';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
-// Function to remove markdown formatting
+// Function to remove markdown formatting while preserving inline citations like [1]
 const removeMarkdown = (text) => {
   if (!text) return '';
-  
+
   return text
     .replace(/\*\*(.+?)\*\*/g, '$1')
     .replace(/__(.+?)__/g, '$1')
@@ -17,10 +17,9 @@ const removeMarkdown = (text) => {
     .replace(/_(.+?)_/g, '$1')
     .replace(/~~(.+?)~~/g, '$1')
     .replace(/`(.+?)`/g, '$1')
-    .replace(/``````/g, '')
+    .replace(/```/g, '')
     .replace(/^#+\s+(.+?)$/gm, '$1')
-    .replace(/\[(.+?)\]\(.+?\)/g, '$1')
-    .replace(/\[\d+\]/g, '');
+    .replace(/\[(.+?)\]\(.+?\)/g, '$1');
 };
 
 function App() {
@@ -45,15 +44,16 @@ function App() {
         body: JSON.stringify({ query })
       });
 
+      const data = await response.json().catch(() => null);
+
       if (!response.ok) {
-        throw new Error(`Search failed: ${response.status} ${response.statusText}`);
+        throw new Error(data?.error || data?.content || `Search failed: ${response.status} ${response.statusText}`);
       }
 
-      const data = await response.json();
       setResults(data);
     } catch (error) {
       console.error('Search failed:', error);
-      setError('Failed to fetch results. Please try again.');
+      setError(error?.message || 'Failed to fetch results. Please try again.');
       setResults(null);
     } finally {
       setLoading(false);
@@ -125,18 +125,23 @@ function App() {
                   <div className="result-content">
                     {removeMarkdown(results.content || results.answer || results.choices?.[0]?.message?.content) || 'No answer available'}
                   </div>
-                  {results.sources && results.sources.length > 0 && (
+                  {((results.sourceDetails && results.sourceDetails.length > 0) ||
+                    (results.sources && results.sources.length > 0)) && (
                     <div className="citations">
                       <h4>Sources</h4>
-                      {results.sources.map((cite, idx) => (
-                        <a 
-                          key={idx} 
-                          href={cite} 
-                          className="citation-link" 
-                          target="_blank" 
+                      {(results.sourceDetails?.length
+                        ? results.sourceDetails
+                        : results.sources.map((url) => ({ title: url, url }))
+                      ).map((cite, idx) => (
+                        <a
+                          key={idx}
+                          href={cite.url}
+                          title={cite.url}
+                          className="citation-link"
+                          target="_blank"
                           rel="noopener noreferrer"
                         >
-                          [{idx + 1}] {cite}
+                          [{idx + 1}] {cite.title || cite.url}
                         </a>
                       ))}
                     </div>
