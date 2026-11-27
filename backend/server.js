@@ -58,7 +58,8 @@ const LLM_PROVIDERS = {
 const DEFAULT_CORS_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:3000',
-  'https://researchpal.vercel.app'
+  'https://researchpal.vercel.app',
+  'https://researchplex.vercel.app'
 ]
 
 const extraOrigins = (process.env.CORS_ORIGIN || '')
