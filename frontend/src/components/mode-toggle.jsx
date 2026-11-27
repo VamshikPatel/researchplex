@@ -1,67 +1,84 @@
-import { Moon, Sun } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { useTheme } from "@/components/theme-provider";
-import { useRef } from "react";
+import { useRef } from 'react';
+import { useTheme } from '@/components/theme-provider';
 
 export function ModeToggle() {
   const { theme, setTheme } = useTheme();
-  const buttonRef = useRef(null);
+  const containerRef = useRef(null);
 
-  const toggleTheme = (event) => {
-    const newTheme = theme === "light" ? "dark" : "light";
+  const isDark =
+    theme === 'dark' ||
+    (theme === 'system' &&
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-    // Check if View Transition API is supported
+  const selectTheme = (nextTheme) => {
+    if ((nextTheme === 'dark') === isDark) return;
+
     if (!document.startViewTransition) {
-      setTheme(newTheme);
+      setTheme(nextTheme);
       return;
     }
 
-    // Get button position for animation origin
-    const rect = buttonRef.current.getBoundingClientRect();
-    const x = window.innerWidth;
-    const y = window.innerHeight / 250;
-
-    // Calculate radius to cover entire viewport
+    const rect = containerRef.current?.getBoundingClientRect();
+    const x = rect ? rect.left + rect.width / 2 : window.innerWidth - 40;
+    const y = rect ? rect.top + rect.height / 2 : 24;
     const endRadius = Math.hypot(
       Math.max(x, window.innerWidth - x),
       Math.max(y, window.innerHeight - y)
     );
 
-    // Create animation keyframes
-    const clipPath = [
-      `circle(0px at ${x}px ${y}px)`,
-      `circle(${endRadius}px at ${x}px ${y}px)`
-    ];
-
-    // Start the view transition
-    const transition = document.startViewTransition(async () => {
-      setTheme(newTheme);
+    const transition = document.startViewTransition(() => {
+      setTheme(nextTheme);
     });
 
-    // Wait for transition to be ready, then animate
     transition.ready.then(() => {
       document.documentElement.animate(
-        { clipPath: clipPath },
         {
-          duration: 600,
-          easing: "ease-in-out",
-          pseudoElement: "::view-transition-new(root)"
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 500,
+          easing: 'ease-in-out',
+          pseudoElement: '::view-transition-new(root)',
         }
       );
     });
   };
 
   return (
-    <Button
-      ref={buttonRef}
-      variant="outline"
-      size="icon"
-      onClick={toggleTheme}
-      className="relative"
+    <div
+      ref={containerRef}
+      role="group"
+      aria-label="Theme switcher"
+      className="inline-flex border border-[var(--rp-border)] rp-font-mono text-[10px] tracking-[0.14em]"
     >
-      <Sun className="h-[1.2rem] w-[1.2rem] rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
-      <Moon className="absolute h-[1.2rem] w-[1.2rem] rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
-      <span className="sr-only">Toggle theme</span>
-    </Button>
+      <button
+        type="button"
+        onClick={() => selectTheme('light')}
+        aria-pressed={!isDark}
+        className={`px-2.5 py-1.5 transition-colors ${
+          !isDark
+            ? 'bg-[var(--rp-invert-bg)] text-[var(--rp-invert-ink)] font-semibold'
+            : 'bg-transparent text-[var(--rp-ink-muted)] hover:text-[var(--rp-ink)]'
+        }`}
+      >
+        LT
+      </button>
+      <button
+        type="button"
+        onClick={() => selectTheme('dark')}
+        aria-pressed={isDark}
+        className={`px-2.5 py-1.5 transition-colors ${
+          isDark
+            ? 'bg-[var(--rp-invert-bg)] text-[var(--rp-invert-ink)] font-semibold'
+            : 'bg-transparent text-[var(--rp-ink-muted)] hover:text-[var(--rp-ink)]'
+        }`}
+      >
+        DK
+      </button>
+    </div>
   );
 }
