@@ -3,28 +3,26 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   ArrowUp,
+  Bookmark,
   Check,
-  Clock,
   Copy,
   ExternalLink,
   Globe,
   Layers,
+  Menu,
+  Moon,
+  PanelLeft,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
-  X,
+  Sun,
+  Trash2,
 } from 'lucide-react';
 import './App.css';
 
-const HISTORY_KEY = 'researchplex-recent-queries';
-
-const SUGGESTIONS = [
-  'Latest AI breakthroughs',
-  'Quantum error correction',
-  'Climate tech 2026',
-  'Space exploration news',
-];
+const SESSIONS_KEY = 'researchplex-sessions';
+const THEME_KEY = 'researchplex-theme';
 
 function getHostname(url) {
   try {
@@ -66,25 +64,41 @@ function PerplexityMark({ size = 24 }) {
   );
 }
 
+function loadSessions() {
+  try {
+    const raw = localStorage.getItem(SESSIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 'dark';
+  });
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
+  const [activeSessionId, setActiveSessionId] = useState(null);
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [activeTab, setActiveTab] = useState('answer');
   const [highlightedSource, setHighlightedSource] = useState(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [mode, setMode] = useState('search');
-  const [history, setHistory] = useState(() => {
-    try {
-      const saved = localStorage.getItem(HISTORY_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [sessions, setSessions] = useState(loadSessions);
 
   const inputRef = useRef(null);
   const highlightTimerRef = useRef(null);
@@ -92,11 +106,38 @@ function App() {
   const hasThread = Boolean(loading || error || results);
 
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sessions]);
+
+  useEffect(() => {
     if (!hasThread && inputRef.current) {
       inputRef.current.style.height = 'auto';
       inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 180)}px`;
     }
   }, [query, hasThread]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) || null,
+    [sessions, activeSessionId]
+  );
+
+  const bookmarkedSessions = useMemo(
+    () => sessions.filter((s) => s.bookmarked),
+    [sessions]
+  );
 
   const normalizedSources = useMemo(() => {
     if (!results) return [];
@@ -121,18 +162,25 @@ function App() {
 
   const markdownAnswer = useMemo(() => linkifyCitations(rawAnswer), [rawAnswer]);
 
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
   const executeSearch = async (targetQuery) => {
     const trimmed = targetQuery.trim();
     if (!trimmed || loading) return;
 
+    const sessionId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
     setSubmittedQuery(trimmed);
+    setActiveSessionId(sessionId);
     setQuery('');
     setLoading(true);
     setError(null);
     setCopied(false);
     setActiveTab('answer');
     setHighlightedSource(null);
-    setHistoryOpen(false);
+    setMobileMenuOpen(false);
     window.scrollTo({ top: 0 });
 
     try {
@@ -156,17 +204,15 @@ function App() {
       }
 
       setResults(data);
-      setHistory((prev) => {
-        const next = [
-          trimmed,
-          ...prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase()),
-        ].slice(0, 12);
-        try {
-          localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors
-        }
-        return next;
+      setSessions((prev) => {
+        const nextSession = {
+          id: sessionId,
+          query: trimmed,
+          results: data,
+          bookmarked: false,
+          createdAt: Date.now(),
+        };
+        return [nextSession, ...prev].slice(0, 20);
       });
     } catch (err) {
       console.error('Search failed:', err);
@@ -175,6 +221,47 @@ function App() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleOpenSession = (session) => {
+    setActiveSessionId(session.id);
+    setSubmittedQuery(session.query);
+    setResults(session.results);
+    setError(null);
+    setLoading(false);
+    setCopied(false);
+    setActiveTab('answer');
+    setHighlightedSource(null);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleDeleteSession = (e, id) => {
+    e.stopPropagation();
+    setSessions((prev) => prev.filter((s) => s.id !== id));
+    if (activeSessionId === id) {
+      handleNewSession();
+    }
+  };
+
+  const handleToggleBookmark = () => {
+    if (!activeSessionId) return;
+    setSessions((prev) =>
+      prev.map((s) => (s.id === activeSessionId ? { ...s, bookmarked: !s.bookmarked } : s))
+    );
+  };
+
+  const handleNewSession = () => {
+    setActiveSessionId(null);
+    setResults(null);
+    setError(null);
+    setSubmittedQuery('');
+    setQuery('');
+    setCopied(false);
+    setActiveTab('answer');
+    setHighlightedSource(null);
+    setMobileMenuOpen(false);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
   const handleSubmit = (e) => {
@@ -189,18 +276,6 @@ function App() {
     }
   };
 
-  const handleNewThread = () => {
-    setResults(null);
-    setError(null);
-    setSubmittedQuery('');
-    setQuery('');
-    setCopied(false);
-    setActiveTab('answer');
-    setHighlightedSource(null);
-    setHistoryOpen(false);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  };
-
   const handleCopy = async () => {
     if (!rawAnswer) return;
     const sourcesText =
@@ -212,7 +287,7 @@ function App() {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard blocked
+      // Clipboard unavailable
     }
   };
 
@@ -232,134 +307,196 @@ function App() {
     }, 0);
   };
 
+  const modelLabel = results?.model || 'gpt-oss-120b';
+
   return (
-    <div className="px-shell">
-      {/* Slim Left Sidebar Rail (desktop) */}
-      <aside className="px-rail" aria-label="Sidebar navigation">
-        <button
-          type="button"
-          onClick={handleNewThread}
-          className="px-rail-logo"
-          aria-label="ResearchPlex home"
-          title="ResearchPlex"
-        >
-          <PerplexityMark size={24} />
-        </button>
+    <div className="px-app">
+      {mobileMenuOpen && (
+        <div
+          className="px-mobile-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
-        <button
-          type="button"
-          onClick={handleNewThread}
-          className="px-rail-new"
-          aria-label="New thread"
-          title="New thread"
-        >
-          <Plus size={18} strokeWidth={1.8} />
-        </button>
-
-        <nav className="px-rail-nav">
+      {/* Left Sidebar (exact perplexity.ai layout) */}
+      <aside
+        className={`px-sidebar ${sidebarCollapsed ? 'is-collapsed' : ''} ${
+          mobileMenuOpen ? 'is-mobile-open' : ''
+        }`}
+        aria-label="Sidebar"
+      >
+        <div className="px-sidebar-top">
           <button
             type="button"
-            onClick={handleNewThread}
-            className={`px-rail-item ${!historyOpen ? 'is-active' : ''}`}
+            onClick={handleNewSession}
+            className="px-sidebar-brand"
+            aria-label="ResearchPlex home"
           >
-            <span className="px-rail-item-icon">
-              <Search size={18} strokeWidth={1.75} />
+            <span className="px-sidebar-brand-mark">
+              <PerplexityMark size={22} />
             </span>
-            <span>Search</span>
+            {!sidebarCollapsed && <span>researchplex</span>}
           </button>
 
+          <div className="px-sidebar-tools">
+            {!sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={handleNewSession}
+                className="px-icon-btn"
+                title="Search"
+                aria-label="Focus search"
+              >
+                <Search size={16} strokeWidth={1.8} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              className="px-icon-btn"
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <PanelLeft size={16} strokeWidth={1.8} />
+            </button>
+          </div>
+        </div>
+
+        <nav className="px-nav-list">
           <button
             type="button"
-            onClick={() => setHistoryOpen((prev) => !prev)}
-            className={`px-rail-item ${historyOpen ? 'is-active' : ''}`}
+            onClick={handleNewSession}
+            className={`px-nav-item ${!hasThread ? 'is-active' : ''}`}
+            title="New session"
           >
-            <span className="px-rail-item-icon">
-              <Clock size={18} strokeWidth={1.75} />
-            </span>
-            <span>Library</span>
+            <Plus size={16} strokeWidth={1.9} />
+            {!sidebarCollapsed && <span>New session</span>}
           </button>
         </nav>
 
-        <div className="px-rail-spacer" />
-      </aside>
-
-      {/* Recent Threads Drawer */}
-      {historyOpen && (
-        <>
-          <div
-            className="px-drawer-backdrop"
-            onClick={() => setHistoryOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="px-drawer" role="dialog" aria-label="Recent searches">
-            <div className="px-drawer-header">
-              <span className="px-drawer-title">Library</span>
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(false)}
-                className="px-ghost-btn"
-                aria-label="Close library"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="px-drawer-list">
-              {history.length === 0 ? (
-                <div className="px-drawer-empty">No recent searches yet.</div>
-              ) : (
-                history.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => executeSearch(item)}
-                    className="px-drawer-item"
-                    title={item}
+        {!sidebarCollapsed && (
+          <div className="px-sidebar-scroll">
+            {bookmarkedSessions.length > 0 && (
+              <div>
+                <div className="px-sidebar-section-label">Bookmarks</div>
+                {bookmarkedSessions.map((session) => (
+                  <div
+                    key={`bm-${session.id}`}
+                    className={`px-session-row ${activeSessionId === session.id ? 'is-active' : ''}`}
                   >
-                    {item}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSession(session)}
+                      className="px-session-btn"
+                      title={session.query}
+                    >
+                      {session.query}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteSession(e, session.id)}
+                      className="px-session-delete"
+                      aria-label="Delete session"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <div className="px-sidebar-section-label">Sessions</div>
+              {sessions.length === 0 ? (
+                <div className="px-session-empty">Your searches appear here</div>
+              ) : (
+                sessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className={`px-session-row ${activeSessionId === session.id ? 'is-active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSession(session)}
+                      className="px-session-btn"
+                      title={session.query}
+                    >
+                      {session.query}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteSession(e, session.id)}
+                      className="px-session-delete"
+                      aria-label="Delete session"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 ))
               )}
             </div>
           </div>
-        </>
-      )}
+        )}
 
-      {/* Main Column */}
-      <div className="px-main">
-        {/* Mobile Top Bar */}
-        <header className="px-mobile-bar">
+        <div className="px-sidebar-footer">
           <button
             type="button"
-            onClick={handleNewThread}
-            className="px-rail-logo"
-            aria-label="ResearchPlex home"
+            onClick={toggleTheme}
+            className="px-theme-btn"
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
           >
-            <PerplexityMark size={22} />
+            {theme === 'dark' ? <Sun size={16} strokeWidth={1.8} /> : <Moon size={16} strokeWidth={1.8} />}
+            {!sidebarCollapsed && <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>}
           </button>
-          <div className="px-action-group">
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className={`px-main ${sidebarCollapsed ? 'is-collapsed' : ''}`}>
+        <header className="px-top-utils">
+          <div className="px-mobile-left">
             <button
               type="button"
-              onClick={() => setHistoryOpen((prev) => !prev)}
-              className="px-ghost-btn"
-              aria-label="Library"
+              onClick={() => setMobileMenuOpen(true)}
+              className="px-icon-btn"
+              aria-label="Open menu"
             >
-              <Clock size={18} />
+              <Menu size={18} />
             </button>
             <button
               type="button"
-              onClick={handleNewThread}
-              className="px-rail-new"
-              style={{ marginBottom: 0, width: 32, height: 32 }}
-              aria-label="New thread"
+              onClick={handleNewSession}
+              className="px-sidebar-brand"
+              style={{ fontSize: 15 }}
             >
-              <Plus size={16} />
+              <span className="px-sidebar-brand-mark">
+                <PerplexityMark size={18} />
+              </span>
+              <span>researchplex</span>
+            </button>
+          </div>
+
+          <div className="px-top-right">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="px-top-pill"
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            >
+              {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+              <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
           </div>
         </header>
 
         {!hasThread ? (
           <main className="px-home">
-            <h1 className="px-wordmark">researchplex</h1>
+            <span className="px-home-mark">
+              <PerplexityMark size={30} />
+            </span>
+            <h1 className="px-home-heading">What do you want to know?</h1>
 
             <form onSubmit={handleSubmit} className="px-composer">
               <label htmlFor="px-home-input" className="sr-only">
@@ -378,50 +515,51 @@ function App() {
                 className="px-composer-textarea"
               />
               <div className="px-composer-bar">
-                <div className="px-mode-group" role="group" aria-label="Search mode">
+                <div className="px-composer-left">
                   <button
                     type="button"
-                    onClick={() => setMode('search')}
-                    className={`px-mode-btn ${mode === 'search' ? 'is-active' : ''}`}
-                    aria-pressed={mode === 'search'}
+                    onClick={handleNewSession}
+                    className="px-icon-btn"
+                    title="New session"
+                    aria-label="New session"
                   >
-                    <Search size={14} strokeWidth={2} />
-                    <span>Search</span>
+                    <Plus size={17} strokeWidth={1.8} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('research')}
-                    className={`px-mode-btn ${mode === 'research' ? 'is-active' : ''}`}
-                    aria-pressed={mode === 'research'}
-                  >
-                    <Globe size={14} strokeWidth={1.8} />
-                    <span>Web</span>
-                  </button>
+                  <div className="px-mode-toggle" role="group" aria-label="Search mode">
+                    <button
+                      type="button"
+                      onClick={() => setMode('search')}
+                      className={`px-mode-btn ${mode === 'search' ? 'is-active' : ''}`}
+                      aria-pressed={mode === 'search'}
+                    >
+                      <Search size={13} strokeWidth={2} />
+                      <span>Search</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('web')}
+                      className={`px-mode-btn ${mode === 'web' ? 'is-active' : ''}`}
+                      aria-pressed={mode === 'web'}
+                    >
+                      <Globe size={13} strokeWidth={1.8} />
+                      <span>Web</span>
+                    </button>
+                  </div>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={loading || !query.trim()}
-                  aria-label="Submit search"
-                  className="px-submit-btn"
-                >
-                  <ArrowUp size={17} strokeWidth={2.2} />
-                </button>
+                <div className="px-composer-right">
+                  <span className="px-model-label">{modelLabel}</span>
+                  <button
+                    type="submit"
+                    disabled={loading || !query.trim()}
+                    aria-label="Submit search"
+                    className="px-submit-btn"
+                  >
+                    <ArrowUp size={17} strokeWidth={2.2} />
+                  </button>
+                </div>
               </div>
             </form>
-
-            <div className="px-suggestions" role="group" aria-label="Suggested queries">
-              {SUGGESTIONS.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => executeSearch(item)}
-                  className="px-chip"
-                >
-                  {item}
-                </button>
-              ))}
-            </div>
           </main>
         ) : (
           <>
@@ -437,7 +575,7 @@ function App() {
                     onClick={() => setActiveTab('answer')}
                     className={`px-tab ${activeTab === 'answer' ? 'is-active' : ''}`}
                   >
-                    <Sparkles size={15} strokeWidth={1.8} />
+                    <Sparkles size={14} strokeWidth={1.8} />
                     <span>Answer</span>
                   </button>
                   {normalizedSources.length > 0 && (
@@ -448,7 +586,7 @@ function App() {
                       onClick={() => setActiveTab('sources')}
                       className={`px-tab ${activeTab === 'sources' ? 'is-active' : ''}`}
                     >
-                      <Layers size={15} strokeWidth={1.8} />
+                      <Layers size={14} strokeWidth={1.8} />
                       <span>Sources</span>
                       <span className="px-tab-count">{normalizedSources.length}</span>
                     </button>
@@ -464,11 +602,11 @@ function App() {
                     <div className="px-skeleton" style={{ height: '74px' }} />
                     <div className="px-skeleton" style={{ height: '74px' }} />
                   </div>
-                  <div className="px-skeleton-lines" style={{ marginTop: '20px' }}>
+                  <div className="px-skeleton-lines">
                     <div className="px-skeleton" style={{ height: '16px', width: '96%' }} />
-                    <div className="px-skeleton" style={{ height: '16px', width: '91%' }} />
-                    <div className="px-skeleton" style={{ height: '16px', width: '84%' }} />
-                    <div className="px-skeleton" style={{ height: '16px', width: '68%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '90%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '82%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '64%' }} />
                   </div>
                 </div>
               )}
@@ -482,7 +620,7 @@ function App() {
               {results && !loading && activeTab === 'answer' && (
                 <>
                   {normalizedSources.length > 0 && (
-                    <section className="px-sources-row" aria-label="Top sources">
+                    <section className="px-sources-row" aria-label="Sources">
                       {normalizedSources.map((source, idx) => {
                         const num = idx + 1;
                         return (
@@ -549,9 +687,22 @@ function App() {
                         {copied ? <Check size={14} /> : <Copy size={14} />}
                         <span>{copied ? 'Copied' : 'Copy'}</span>
                       </button>
-                      <button type="button" onClick={handleNewThread} className="px-ghost-btn">
+                      {activeSession && (
+                        <button
+                          type="button"
+                          onClick={handleToggleBookmark}
+                          className={`px-ghost-btn ${activeSession.bookmarked ? 'is-active' : ''}`}
+                        >
+                          <Bookmark
+                            size={14}
+                            fill={activeSession.bookmarked ? 'currentColor' : 'none'}
+                          />
+                          <span>{activeSession.bookmarked ? 'Saved' : 'Bookmark'}</span>
+                        </button>
+                      )}
+                      <button type="button" onClick={handleNewSession} className="px-ghost-btn">
                         <RotateCcw size={14} />
-                        <span>New thread</span>
+                        <span>New session</span>
                       </button>
                     </div>
 
@@ -595,7 +746,10 @@ function App() {
                             </div>
                           </div>
                         </div>
-                        <ExternalLink size={15} style={{ flexShrink: 0, color: 'var(--on-surface-variant)' }} />
+                        <ExternalLink
+                          size={15}
+                          style={{ flexShrink: 0, color: 'var(--on-surface-variant)' }}
+                        />
                       </a>
                     );
                   })}
@@ -603,7 +757,7 @@ function App() {
               )}
             </main>
 
-            <div className="px-dock">
+            <div className={`px-dock ${sidebarCollapsed ? 'is-collapsed' : ''}`}>
               <div className="px-dock-inner">
                 <form onSubmit={handleSubmit} className="px-composer px-composer--compact">
                   <label htmlFor="px-followup-input" className="sr-only">
