@@ -1,30 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, ArrowUp, ArrowUpRight, Check, Copy, RotateCcw } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  Clock,
+  Copy,
+  ExternalLink,
+  Globe,
+  Layers,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import './App.css';
-import { ThemeProvider } from './components/theme-provider';
-import { ModeToggle } from './components/mode-toggle';
-import { HalftoneGlobe } from './components/halftone-globe';
-import { CrosshairBox } from './components/crosshair-box';
-import { Spinner } from './components/ui/spinner';
 
-const SAMPLE_QUERIES = [
-  'NVIDIA new releases',
+const HISTORY_KEY = 'researchplex-recent-queries';
+
+const SUGGESTIONS = [
+  'Latest AI breakthroughs',
   'Quantum error correction',
-  'Groq LPU architecture',
+  'Climate tech 2026',
+  'Space exploration news',
 ];
-
-const HISTORY_STORAGE_KEY = 'researchplex-recent-queries';
-
-function formatClock(date) {
-  return date.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
-}
 
 function getHostname(url) {
   try {
@@ -34,11 +34,36 @@ function getHostname(url) {
   }
 }
 
-// Convert inline citations like [1] into internal anchor links (#source-1)
-// while leaving standard markdown links [label](url) untouched.
+function getFaviconUrl(url) {
+  const host = getHostname(url);
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=32`;
+}
+
 function linkifyCitations(text) {
   if (!text || typeof text !== 'string') return '';
   return text.replace(/\[(\d+)\](?!\()/g, '[$1](#source-$1)');
+}
+
+function PerplexityMark({ size = 24 }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 2.5v19" />
+      <path d="M4.5 7.25L12 12l7.5-4.75" />
+      <path d="M4.5 16.75L12 12l7.5 4.75" />
+      <path d="M6.5 4v5.5L12 12l5.5-2.5V4" />
+      <path d="M6.5 20v-5.5L12 12l5.5 2.5V20" />
+    </svg>
+  );
 }
 
 function App() {
@@ -48,11 +73,13 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState('answer');
   const [highlightedSource, setHighlightedSource] = useState(null);
-  const [clock, setClock] = useState(() => formatClock(new Date()));
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [mode, setMode] = useState('search');
   const [history, setHistory] = useState(() => {
     try {
-      const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
+      const saved = localStorage.getItem(HISTORY_KEY);
       return saved ? JSON.parse(saved) : [];
     } catch {
       return [];
@@ -60,14 +87,16 @@ function App() {
   });
 
   const inputRef = useRef(null);
-  const answerRef = useRef(null);
+  const highlightTimerRef = useRef(null);
+
+  const hasThread = Boolean(loading || error || results);
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setClock(formatClock(new Date()));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    if (!hasThread && inputRef.current) {
+      inputRef.current.style.height = 'auto';
+      inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 180)}px`;
+    }
+  }, [query, hasThread]);
 
   const normalizedSources = useMemo(() => {
     if (!results) return [];
@@ -96,12 +125,15 @@ function App() {
     const trimmed = targetQuery.trim();
     if (!trimmed || loading) return;
 
-    setQuery(trimmed);
     setSubmittedQuery(trimmed);
+    setQuery('');
     setLoading(true);
     setError(null);
     setCopied(false);
+    setActiveTab('answer');
     setHighlightedSource(null);
+    setHistoryOpen(false);
+    window.scrollTo({ top: 0 });
 
     try {
       const response = await fetch(
@@ -125,11 +157,14 @@ function App() {
 
       setResults(data);
       setHistory((prev) => {
-        const next = [trimmed, ...prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase())].slice(0, 6);
+        const next = [
+          trimmed,
+          ...prev.filter((item) => item.toLowerCase() !== trimmed.toLowerCase()),
+        ].slice(0, 12);
         try {
-          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
         } catch {
-          // Ignore storage quota issues
+          // Ignore storage quota errors
         }
         return next;
       });
@@ -147,7 +182,26 @@ function App() {
     executeSearch(query);
   };
 
-  const handleCopyAnswer = async () => {
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      executeSearch(query);
+    }
+  };
+
+  const handleNewThread = () => {
+    setResults(null);
+    setError(null);
+    setSubmittedQuery('');
+    setQuery('');
+    setCopied(false);
+    setActiveTab('answer');
+    setHighlightedSource(null);
+    setHistoryOpen(false);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+
+  const handleCopy = async () => {
     if (!rawAnswer) return;
     const sourcesText =
       normalizedSources.length > 0
@@ -162,506 +216,424 @@ function App() {
     }
   };
 
-  const handleCitationJump = (index) => {
-    const target = document.getElementById(`source-${index}`);
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const handleCitationClick = (index) => {
+    setActiveTab('answer');
+    window.setTimeout(() => {
+      const el = document.getElementById(`source-${index}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
       setHighlightedSource(index);
-      window.setTimeout(() => setHighlightedSource(null), 1800);
-    }
+      if (highlightTimerRef.current) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedSource(null);
+      }, 1800);
+    }, 0);
   };
-
-  const clearResults = () => {
-    setResults(null);
-    setError(null);
-    setSubmittedQuery('');
-    setQuery('');
-    inputRef.current?.focus();
-  };
-
-  const hasResultView = Boolean(loading || error || results);
 
   return (
-    <ThemeProvider defaultTheme="dark" storageKey="researchpal-theme">
-      <div className="rp-shell">
-        <div className="rp-dot-matrix" aria-hidden="true" />
-        <div className="rp-dot-vignette" aria-hidden="true" />
+    <div className="px-shell">
+      {/* Slim Left Sidebar Rail (desktop) */}
+      <aside className="px-rail" aria-label="Sidebar navigation">
+        <button
+          type="button"
+          onClick={handleNewThread}
+          className="px-rail-logo"
+          aria-label="ResearchPlex home"
+          title="ResearchPlex"
+        >
+          <PerplexityMark size={24} />
+        </button>
 
-        {/* Vertical Side Badge */}
-        <div className="rp-edge-badge" aria-hidden="true">
-          RESEARCHPLEX
-        </div>
+        <button
+          type="button"
+          onClick={handleNewThread}
+          className="px-rail-new"
+          aria-label="New thread"
+          title="New thread"
+        >
+          <Plus size={18} strokeWidth={1.8} />
+        </button>
 
-        {/* Sticky Top Architectural Bar */}
-        <header className="rp-topbar">
-          <div className="max-w-[1380px] mx-auto px-4 sm:px-8 h-14 flex items-center justify-between gap-4">
-            <a
-              href="#search"
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="rp-font-mono text-[11px] font-semibold tracking-[0.18em] uppercase text-[var(--rp-ink)] no-underline whitespace-nowrap"
-            >
-              RESEARCHPLEX
-            </a>
+        <nav className="px-rail-nav">
+          <button
+            type="button"
+            onClick={handleNewThread}
+            className={`px-rail-item ${!historyOpen ? 'is-active' : ''}`}
+          >
+            <span className="px-rail-item-icon">
+              <Search size={18} strokeWidth={1.75} />
+            </span>
+            <span>Search</span>
+          </button>
 
-            <nav aria-label="Primary" className="hidden md:flex items-center gap-7">
-              <a href="#search" className="rp-nav-link is-active">
-                01 Search
-              </a>
-              <a href="#answer" className="rp-nav-link">
-                02 Answer
-              </a>
-              <span className="rp-monogram" aria-hidden="true">
-                RP
-              </span>
-              <a href="#method" className="rp-nav-link">
-                03 Method
-              </a>
-              <a href="#index" className="rp-nav-link">
-                04 Index
-              </a>
-            </nav>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((prev) => !prev)}
+            className={`px-rail-item ${historyOpen ? 'is-active' : ''}`}
+          >
+            <span className="px-rail-item-icon">
+              <Clock size={18} strokeWidth={1.75} />
+            </span>
+            <span>Library</span>
+          </button>
+        </nav>
 
-            <div className="flex items-center gap-3">
-              {loading && (
-                <span className="hidden sm:inline-flex items-center gap-2 rp-font-mono text-[10px] tracking-[0.14em] uppercase text-[var(--rp-ink-muted)]">
-                  <span className="inline-block w-1.5 h-1.5 bg-[var(--rp-ink)] rp-pulse-dot" />
-                  INDEXING
-                </span>
-              )}
-              <ModeToggle />
+        <div className="px-rail-spacer" />
+      </aside>
+
+      {/* Recent Threads Drawer */}
+      {historyOpen && (
+        <>
+          <div
+            className="px-drawer-backdrop"
+            onClick={() => setHistoryOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="px-drawer" role="dialog" aria-label="Recent searches">
+            <div className="px-drawer-header">
+              <span className="px-drawer-title">Library</span>
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(false)}
+                className="px-ghost-btn"
+                aria-label="Close library"
+              >
+                <X size={16} />
+              </button>
             </div>
+            <div className="px-drawer-list">
+              {history.length === 0 ? (
+                <div className="px-drawer-empty">No recent searches yet.</div>
+              ) : (
+                history.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => executeSearch(item)}
+                    className="px-drawer-item"
+                    title={item}
+                  >
+                    {item}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Main Column */}
+      <div className="px-main">
+        {/* Mobile Top Bar */}
+        <header className="px-mobile-bar">
+          <button
+            type="button"
+            onClick={handleNewThread}
+            className="px-rail-logo"
+            aria-label="ResearchPlex home"
+          >
+            <PerplexityMark size={22} />
+          </button>
+          <div className="px-action-group">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((prev) => !prev)}
+              className="px-ghost-btn"
+              aria-label="Library"
+            >
+              <Clock size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={handleNewThread}
+              className="px-rail-new"
+              style={{ marginBottom: 0, width: 32, height: 32 }}
+              aria-label="New thread"
+            >
+              <Plus size={16} />
+            </button>
           </div>
         </header>
 
-        {/* Clean Metadata Strip */}
-        <div className="relative z-10 border-b border-[var(--rp-border)] bg-[color-mix(in_srgb,var(--rp-bg)_80%,transparent)]">
-          <div className="max-w-[1380px] mx-auto px-4 sm:px-8 py-2.5 grid grid-cols-2 lg:grid-cols-4 gap-4 rp-font-mono text-[10px] tracking-[0.12em] uppercase">
-            <div>
-              <div className="text-[var(--rp-ink)] font-semibold">RESEARCHPLEX</div>
-              <div className="text-[var(--rp-ink-dim)] mt-0.5">AI RESEARCH ENGINE</div>
-            </div>
-            <div>
-              <div className="text-[var(--rp-ink)] font-semibold">WEB INDEX</div>
-              <div className="text-[var(--rp-ink-dim)] mt-0.5">LIVE RETRIEVAL</div>
-            </div>
-            <div className="hidden lg:block">
-              <div className="text-[var(--rp-ink)] font-semibold">SYNTHESIS</div>
-              <div className="text-[var(--rp-ink-dim)] mt-0.5">WEB · PROSE · CITATIONS</div>
-            </div>
-            <div className="text-right">
-              <div className="text-[var(--rp-ink-dim)]">LOCAL TIME</div>
-              <div className="text-[var(--rp-ink)] font-semibold mt-0.5 tabular-nums">{clock}</div>
-            </div>
-          </div>
-        </div>
+        {!hasThread ? (
+          <main className="px-home">
+            <h1 className="px-wordmark">researchplex</h1>
 
-        <main className="relative z-10">
-          {/* COMPACT HERO + SEARCH TERMINAL */}
-          <section
-            id="search"
-            className={`relative border-b border-[var(--rp-border)] overflow-hidden ${
-              hasResultView ? '' : 'min-h-[calc(100vh-100px)] flex flex-col justify-between'
-            }`}
-          >
-            {/* Sculptural halftone globe behind right side */}
-            <div
-              className="pointer-events-none hidden lg:block absolute right-[2%] top-[-4%] w-[520px] h-[520px] opacity-80"
-              aria-hidden="true"
-            >
-              <HalftoneGlobe active={loading} compact />
-            </div>
-
-            <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 pt-8 sm:pt-10 pb-4 relative z-10">
-              <div className="rp-font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--rp-ink-muted)] flex items-center gap-2 mb-4">
-                <span className="inline-block w-1.5 h-1.5 bg-[var(--rp-ink)]" />
-                <span>[ 00 ] · LIVE CITATIONS</span>
-              </div>
-
-              <div className="max-w-3xl">
-                {/* Tight 2-Line Display Headline + Sleek Command Bar */}
-                <h1 className="rp-font-display uppercase text-[clamp(3.6rem,9vw,6.8rem)] leading-[0.84] tracking-[-0.02em] font-semibold mb-6">
-                  <span>SEARCH </span>
-                  <span className="rp-text-outline">BEYOND</span>
-                </h1>
-
-                <CrosshairBox className="p-2.5 sm:p-3 max-w-2xl">
-                  <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2">
-                    <label htmlFor="rp-search-input" className="sr-only">
-                      Ask a research question
-                    </label>
-                    <div className="flex-1 flex items-center border border-[var(--rp-border)] focus-within:border-[var(--rp-ink)] transition-colors px-3">
-                      <span className="rp-monogram !w-5 !h-5 !text-[10px] mr-3 shrink-0" aria-hidden="true">
-                        RP
-                      </span>
-                      <input
-                        id="rp-search-input"
-                        ref={inputRef}
-                        type="text"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Ask anything..."
-                        disabled={loading}
-                        autoFocus
-                        className="w-full h-11 bg-transparent outline-none text-[15px] text-[var(--rp-ink)] placeholder:text-[var(--rp-ink-dim)]"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={loading || !query.trim()}
-                      className="rp-btn-primary h-11 px-6 shrink-0"
-                    >
-                      {loading ? (
-                        <>
-                          <Spinner className="w-4 h-4" />
-                          <span>WAIT</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>ASK</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </>
-                      )}
-                    </button>
-                  </form>
-                </CrosshairBox>
-
-                {/* Quiet single-line prompts */}
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rp-font-mono text-[10px] tracking-[0.1em] uppercase text-[var(--rp-ink-dim)]">
-                  <span>INDEX:</span>
-                  {SAMPLE_QUERIES.map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      disabled={loading}
-                      onClick={() => executeSearch(sample)}
-                      className="hover:text-[var(--rp-ink)] transition-colors underline underline-offset-4 decoration-[var(--rp-border)] hover:decoration-[var(--rp-ink)] disabled:opacity-40"
-                    >
-                      {sample}
-                    </button>
-                  ))}
+            <form onSubmit={handleSubmit} className="px-composer">
+              <label htmlFor="px-home-input" className="sr-only">
+                Ask anything
+              </label>
+              <textarea
+                id="px-home-input"
+                ref={inputRef}
+                rows={1}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Ask anything..."
+                disabled={loading}
+                autoFocus
+                className="px-composer-textarea"
+              />
+              <div className="px-composer-bar">
+                <div className="px-mode-group" role="group" aria-label="Search mode">
+                  <button
+                    type="button"
+                    onClick={() => setMode('search')}
+                    className={`px-mode-btn ${mode === 'search' ? 'is-active' : ''}`}
+                    aria-pressed={mode === 'search'}
+                  >
+                    <Search size={14} strokeWidth={2} />
+                    <span>Search</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('research')}
+                    className={`px-mode-btn ${mode === 'research' ? 'is-active' : ''}`}
+                    aria-pressed={mode === 'research'}
+                  >
+                    <Globe size={14} strokeWidth={1.8} />
+                    <span>Web</span>
+                  </button>
                 </div>
+
+                <button
+                  type="submit"
+                  disabled={loading || !query.trim()}
+                  aria-label="Submit search"
+                  className="px-submit-btn"
+                >
+                  <ArrowUp size={17} strokeWidth={2.2} />
+                </button>
               </div>
+            </form>
+
+            <div className="px-suggestions" role="group" aria-label="Suggested queries">
+              {SUGGESTIONS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => executeSearch(item)}
+                  className="px-chip"
+                >
+                  {item}
+                </button>
+              ))}
             </div>
+          </main>
+        ) : (
+          <>
+            <main className="px-thread">
+              {submittedQuery && <h1 className="px-query-title">{submittedQuery}</h1>}
 
-            {/* Monumental Wordmark Anchored at Bottom of First Screen */}
-            {!hasResultView && (
-              <div className="max-w-[1380px] w-full mx-auto px-4 sm:px-8 pt-6 overflow-hidden select-none relative z-10" aria-hidden="true">
-                <div className="rp-wordmark text-[var(--rp-ink)]">RESEARCHPLEX</div>
-              </div>
-            )}
-          </section>
-
-          {/* ANSWER & SOURCES SECTION */}
-          {hasResultView && (
-            <section
-              id="answer"
-              ref={answerRef}
-              className="border-b border-[var(--rp-border)] py-10 sm:py-14 rp-animate-in"
-            >
-              <div className="max-w-[1380px] mx-auto px-4 sm:px-8">
-                <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-                  <div className="rp-font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--rp-ink-muted)] flex items-center gap-2">
-                    <span>[ 01 / 02 ]</span>
-                    <span>·</span>
-                    <span>{loading ? 'SYNTHESIZING' : error ? 'NOTICE' : 'SYNTHESIZED ANSWER'}</span>
-                  </div>
-
-                  {results && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button type="button" onClick={handleCopyAnswer} className="rp-btn-ghost !py-1.5 !px-3">
-                        {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copied ? 'COPIED' : 'COPY'}</span>
-                      </button>
-                      <button type="button" onClick={clearResults} className="rp-btn-ghost !py-1.5 !px-3">
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>CLEAR</span>
-                      </button>
-                    </div>
+              {!loading && results && (
+                <div className="px-tabs" role="tablist" aria-label="Result view">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'answer'}
+                    onClick={() => setActiveTab('answer')}
+                    className={`px-tab ${activeTab === 'answer' ? 'is-active' : ''}`}
+                  >
+                    <Sparkles size={15} strokeWidth={1.8} />
+                    <span>Answer</span>
+                  </button>
+                  {normalizedSources.length > 0 && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'sources'}
+                      onClick={() => setActiveTab('sources')}
+                      className={`px-tab ${activeTab === 'sources' ? 'is-active' : ''}`}
+                    >
+                      <Layers size={15} strokeWidth={1.8} />
+                      <span>Sources</span>
+                      <span className="px-tab-count">{normalizedSources.length}</span>
+                    </button>
                   )}
                 </div>
+              )}
 
-                {error && (
-                  <CrosshairBox
-                    className="p-6"
-                    style={{
-                      backgroundColor: 'var(--rp-error-bg)',
-                      borderColor: 'var(--rp-error-border)',
-                    }}
-                  >
-                    <div className="rp-font-mono text-[11px] tracking-[0.14em] uppercase mb-2" style={{ color: 'var(--rp-error-ink)' }}>
-                      [ ! ] · UNABLE TO COMPLETE REQUEST
-                    </div>
-                    <p className="text-[15px]" style={{ color: 'var(--rp-error-ink)' }}>
-                      {error}
-                    </p>
-                  </CrosshairBox>
-                )}
+              {loading && (
+                <div aria-busy="true" aria-label="Loading answer">
+                  <div className="px-skeleton-grid">
+                    <div className="px-skeleton" style={{ height: '74px' }} />
+                    <div className="px-skeleton" style={{ height: '74px' }} />
+                    <div className="px-skeleton" style={{ height: '74px' }} />
+                    <div className="px-skeleton" style={{ height: '74px' }} />
+                  </div>
+                  <div className="px-skeleton-lines" style={{ marginTop: '20px' }}>
+                    <div className="px-skeleton" style={{ height: '16px', width: '96%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '91%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '84%' }} />
+                    <div className="px-skeleton" style={{ height: '16px', width: '68%' }} />
+                  </div>
+                </div>
+              )}
 
-                {loading && (
-                  <CrosshairBox className="p-6 sm:p-8">
-                    <div className="flex items-center gap-3 rp-font-mono text-[11px] tracking-[0.14em] uppercase text-[var(--rp-ink)] mb-4">
-                      <Spinner className="w-4 h-4" />
-                      <span>RETRIEVING SOURCES &amp; SYNTHESIZING...</span>
-                    </div>
-                    <div className="space-y-2.5 max-w-3xl">
-                      <div className="h-3 bg-[var(--rp-border)] w-11/12 animate-pulse" />
-                      <div className="h-3 bg-[var(--rp-border)] w-4/5 animate-pulse" />
-                      <div className="h-3 bg-[var(--rp-border)] w-2/3 animate-pulse" />
-                    </div>
-                  </CrosshairBox>
-                )}
+              {error && !loading && (
+                <div className="px-error" role="alert">
+                  {error}
+                </div>
+              )}
 
-                {results && !loading && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                    <div className={normalizedSources.length > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}>
-                      <CrosshairBox className="p-6 sm:p-8">
-                        {submittedQuery && (
-                          <div className="pb-4 mb-6 border-b border-[var(--rp-border)] flex flex-wrap items-baseline justify-between gap-2">
-                            <h2 className="rp-font-display uppercase text-2xl sm:text-3xl tracking-wide text-[var(--rp-ink)]">
-                              {submittedQuery}
-                            </h2>
-                            <span className="rp-font-mono text-[10px] tracking-[0.14em] uppercase text-[var(--rp-ink-dim)]">
-                              [ {String(normalizedSources.length).padStart(2, '0')} SOURCES ]
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="rp-prose">
-                          <ReactMarkdown
-                            remarkPlugins={[remarkGfm]}
-                            components={{
-                              a: ({ href, children }) => {
-                                if (href && href.startsWith('#source-')) {
-                                  const idx = Number.parseInt(href.replace('#source-', ''), 10);
-                                  return (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCitationJump(idx)}
-                                      className="rp-citation-pill"
-                                      title={`Jump to source [${idx}]`}
-                                    >
-                                      [{children}]
-                                    </button>
-                                  );
-                                }
-                                return (
-                                  <a href={href} target="_blank" rel="noopener noreferrer">
-                                    {children}
-                                  </a>
-                                );
-                              },
-                            }}
+              {results && !loading && activeTab === 'answer' && (
+                <>
+                  {normalizedSources.length > 0 && (
+                    <section className="px-sources-row" aria-label="Top sources">
+                      {normalizedSources.map((source, idx) => {
+                        const num = idx + 1;
+                        return (
+                          <a
+                            key={`${source.url}-${idx}`}
+                            id={`source-${num}`}
+                            href={source.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`px-source-card ${
+                              highlightedSource === num ? 'is-highlighted' : ''
+                            }`}
                           >
-                            {markdownAnswer}
-                          </ReactMarkdown>
-                        </div>
-                      </CrosshairBox>
+                            <div className="px-source-head">
+                              <img
+                                src={getFaviconUrl(source.url)}
+                                alt=""
+                                className="px-favicon"
+                                loading="lazy"
+                              />
+                              <span className="px-source-domain">{getHostname(source.url)}</span>
+                              <span className="px-source-index">{num}</span>
+                            </div>
+                            <div className="px-source-title">{source.title || source.url}</div>
+                          </a>
+                        );
+                      })}
+                    </section>
+                  )}
+
+                  <article className="px-answer" aria-label="Answer">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ href, children }) => {
+                          if (href && href.startsWith('#source-')) {
+                            const idx = Number.parseInt(href.replace('#source-', ''), 10);
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => handleCitationClick(idx)}
+                                className="px-cite"
+                                aria-label={`Jump to source ${idx}`}
+                              >
+                                {children}
+                              </button>
+                            );
+                          }
+                          return (
+                            <a href={href} target="_blank" rel="noopener noreferrer">
+                              {children}
+                            </a>
+                          );
+                        },
+                      }}
+                    >
+                      {markdownAnswer}
+                    </ReactMarkdown>
+                  </article>
+
+                  <div className="px-actions">
+                    <div className="px-action-group">
+                      <button type="button" onClick={handleCopy} className="px-ghost-btn">
+                        {copied ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <button type="button" onClick={handleNewThread} className="px-ghost-btn">
+                        <RotateCcw size={14} />
+                        <span>New thread</span>
+                      </button>
                     </div>
 
                     {normalizedSources.length > 0 && (
-                      <aside id="sources" className="lg:col-span-4">
-                        <CrosshairBox className="p-5 sm:p-6">
-                          <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--rp-border)] rp-font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--rp-ink-muted)]">
-                            <span>SOURCES</span>
-                            <span>[ {String(normalizedSources.length).padStart(2, '0')} ]</span>
-                          </div>
-                          <div className="space-y-2.5">
-                            {normalizedSources.map((source, idx) => {
-                              const num = idx + 1;
-                              const isHighlighted = highlightedSource === num;
-                              return (
-                                <a
-                                  key={`${source.url}-${idx}`}
-                                  id={`source-${num}`}
-                                  href={source.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className={`rp-source-row ${isHighlighted ? 'is-highlighted' : ''}`}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="rp-font-mono text-[10px] tracking-[0.12em] uppercase text-[var(--rp-ink-dim)] mb-1">
-                                      [ {String(num).padStart(2, '0')} ] · {getHostname(source.url)}
-                                    </div>
-                                    <div className="text-[13px] font-medium leading-snug text-[var(--rp-ink)] line-clamp-2">
-                                      {source.title || source.url}
-                                    </div>
-                                  </div>
-                                  <ArrowUpRight className="w-4 h-4 shrink-0 text-[var(--rp-ink-muted)]" />
-                                </a>
-                              );
-                            })}
-                          </div>
-                        </CrosshairBox>
-                      </aside>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('sources')}
+                        className="px-source-stack-btn"
+                      >
+                        <span className="px-favicon-stack" aria-hidden="true">
+                          {normalizedSources.slice(0, 4).map((s, i) => (
+                            <img key={`${s.url}-${i}`} src={getFaviconUrl(s.url)} alt="" />
+                          ))}
+                        </span>
+                        <span>{normalizedSources.length} sources</span>
+                      </button>
                     )}
                   </div>
-                )}
-              </div>
-            </section>
-          )}
+                </>
+              )}
 
-          {/* METHOD SECTION */}
-          <section id="method" className="border-b border-[var(--rp-border)] py-16 sm:py-24">
-            <div className="max-w-[1380px] mx-auto px-4 sm:px-8">
-              <div className="rp-font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--rp-ink-muted)] mb-5">
-                | [ 01 / 02 ] · METHOD
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-                <div className="lg:col-span-7">
-                  <h2 className="rp-font-display uppercase text-[clamp(2.8rem,6.5vw,5rem)] leading-[0.88] tracking-[-0.015em] font-semibold mb-7">
-                    FROM QUERY TO <span className="rp-text-outline">TRUTH</span>
-                  </h2>
-
-                  <p className="rp-font-display text-[clamp(1.35rem,2.3vw,1.85rem)] leading-[1.3] text-[var(--rp-ink)] mb-5 max-w-2xl">
-                    Live retrieval before generation. Every answer is grounded in current web
-                    documents and anchored directly to its sources.
-                  </p>
-
-                  <p className="text-[14px] leading-[1.75] text-[var(--rp-ink-muted)] max-w-2xl mb-8">
-                    Each search extracts clean page context, removes duplicate URLs, and maps claims
-                    back to numbered references—built for rapid verification without bloated UI.
-                  </p>
-
-                  {history.length > 0 && (
-                    <div>
-                      <div className="rp-font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--rp-ink-dim)] mb-3">
-                        RECENT QUERIES
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {history.map((item) => (
-                          <button
-                            key={item}
-                            type="button"
-                            onClick={() => {
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                              executeSearch(item);
-                            }}
-                            className="rp-btn-ghost !py-1.5 !px-3 !text-[10px]"
-                          >
-                            {item}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-5">
-                  <CrosshairBox className="p-6 sm:p-7">
-                    <div className="rp-font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--rp-ink-dim)] pb-3 border-b border-[var(--rp-border)]">
-                      PROFILE
-                    </div>
-
-                    <div className="rp-spec-row">
-                      <span className="text-[var(--rp-ink-dim)]">RETRIEVAL</span>
-                      <span className="text-[var(--rp-ink)]">LIVE WEB</span>
-                    </div>
-                    <div className="rp-spec-row">
-                      <span className="text-[var(--rp-ink-dim)]">GROUNDING</span>
-                      <span className="text-[var(--rp-ink)]">SOURCE-FIRST</span>
-                    </div>
-                    <div className="rp-spec-row">
-                      <span className="text-[var(--rp-ink-dim)]">CITATIONS</span>
-                      <span className="text-[var(--rp-ink)]">INLINE [1..N]</span>
-                    </div>
-                    <div className="rp-spec-row">
-                      <span className="text-[var(--rp-ink-dim)]">SOURCES</span>
-                      <span className="text-[var(--rp-ink)]">TOP 05 DEDUPED</span>
-                    </div>
-                    <div className="rp-spec-row">
-                      <span className="text-[var(--rp-ink-dim)]">FOCUS</span>
-                      <span className="text-[var(--rp-ink)]">SPEED · CLARITY</span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 mt-6">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                          executeSearch(SAMPLE_QUERIES[0]);
-                        }}
-                        className="rp-btn-primary w-full"
+              {results && !loading && activeTab === 'sources' && (
+                <section className="px-sources-list" aria-label="All sources">
+                  {normalizedSources.map((source, idx) => {
+                    const num = idx + 1;
+                    return (
+                      <a
+                        key={`${source.url}-${idx}`}
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-source-list-item"
                       >
-                        <span>RUN SAMPLE</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                          window.setTimeout(() => inputRef.current?.focus(), 250);
-                        }}
-                        className="rp-btn-ghost w-full"
-                      >
-                        ASK CUSTOM
-                      </button>
-                    </div>
-                  </CrosshairBox>
-                </div>
+                        <div className="px-source-list-main">
+                          <span className="px-source-list-num">{num}</span>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="px-source-title">{source.title || source.url}</div>
+                            <div className="px-source-head" style={{ marginTop: 4 }}>
+                              <img src={getFaviconUrl(source.url)} alt="" className="px-favicon" />
+                              <span className="px-source-domain">{source.url}</span>
+                            </div>
+                          </div>
+                        </div>
+                        <ExternalLink size={15} style={{ flexShrink: 0, color: 'var(--on-surface-variant)' }} />
+                      </a>
+                    );
+                  })}
+                </section>
+              )}
+            </main>
+
+            <div className="px-dock">
+              <div className="px-dock-inner">
+                <form onSubmit={handleSubmit} className="px-composer px-composer--compact">
+                  <label htmlFor="px-followup-input" className="sr-only">
+                    Ask a follow-up
+                  </label>
+                  <input
+                    id="px-followup-input"
+                    ref={inputRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Ask a follow-up..."
+                    disabled={loading}
+                    className="px-composer-input"
+                  />
+                  <button
+                    type="submit"
+                    disabled={loading || !query.trim()}
+                    aria-label="Submit follow-up"
+                    className="px-submit-btn"
+                  >
+                    <ArrowUp size={16} strokeWidth={2.2} />
+                  </button>
+                </form>
               </div>
             </div>
-          </section>
-
-          {/* GLOBAL INDEX & 3D DOTTED GLOBE SECTION */}
-          <section id="index" className="border-b border-[var(--rp-border)] py-16 sm:py-24">
-            <div className="max-w-[1380px] mx-auto px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-              <div className="lg:col-span-5">
-                <div className="rp-font-mono text-[10px] tracking-[0.18em] uppercase text-[var(--rp-ink-muted)] mb-5">
-                  [ INDEX ] · GLOBAL · REAL-TIME
-                </div>
-
-                <div className="rp-font-display uppercase text-[clamp(3.8rem,8.5vw,6.8rem)] leading-[0.86] font-semibold mb-8">
-                  <span>05 </span>
-                  <span className="rp-text-outline">SOURCES</span>
-                </div>
-
-                <div className="border-t border-[var(--rp-border)] pt-5 grid grid-cols-2 gap-4 rp-font-mono text-[10.5px] tracking-[0.1em] uppercase mb-6">
-                  <div>
-                    <div className="text-[var(--rp-ink-dim)]">FROM</div>
-                    <div className="text-[var(--rp-ink)] font-semibold mt-1">OPEN WEB</div>
-                    <div className="text-[var(--rp-ink-dim)] mt-0.5">FRESH EXTRACTION</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-[var(--rp-ink-dim)]">TO</div>
-                    <div className="text-[var(--rp-ink)] font-semibold mt-1">CITED BRIEF</div>
-                    <div className="text-[var(--rp-ink-dim)] mt-0.5">VERIFIED LINKS</div>
-                  </div>
-                </div>
-
-                <p className="text-[14px] leading-[1.7] text-[var(--rp-ink-muted)] max-w-md">
-                  Drag to rotate the index globe. Every search scans live documents and links each
-                  statement back to its original page.
-                </p>
-              </div>
-
-              <div className="lg:col-span-7">
-                <div className="relative h-[340px] sm:h-[460px] w-full">
-                  <HalftoneGlobe active={loading} />
-                </div>
-              </div>
-            </div>
-          </section>
-        </main>
-
-        {/* Minimal Architectural Footer */}
-        <footer className="relative z-10 py-6">
-          <div className="max-w-[1380px] mx-auto px-4 sm:px-8 flex flex-wrap items-center justify-between gap-4">
-            <div className="rp-font-mono text-[10px] tracking-[0.16em] uppercase text-[var(--rp-ink-dim)]">
-              RESEARCHPLEX · BUILT WITH PRECISION
-            </div>
-            <button
-              type="button"
-              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              aria-label="Scroll back to top"
-              className="rp-btn-ghost !p-2.5"
-            >
-              <ArrowUp className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </footer>
+          </>
+        )}
       </div>
-    </ThemeProvider>
+    </div>
   );
 }
 
